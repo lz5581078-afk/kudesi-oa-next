@@ -44,6 +44,10 @@ contextBridge.exposeInMainWorld('oaDesktop', Object.freeze({
   query:value=>invoke('query',value),latest:value=>invoke('latest',value),collection:value=>invoke('collection',value),
   refresh: () => invoke('refresh'), read: () => invoke('read'),
   openOrder: id => invoke('openOrder', id),
+  ...(['main','after-sales'].includes(surface) ? {
+    captureImage: () => navigator.userActivation.isActive
+      ? invoke('captureImage') : Promise.reject(new Error('请点击截图按钮开始')),
+  } : {}),
   screenshot: context => invoke('screenshot', context),
   shortcut: accelerator => invoke('shortcut', accelerator),
   clearLogin: () => invoke('clearLogin'),
