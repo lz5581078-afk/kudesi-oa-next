@@ -73,12 +73,18 @@ test('a failed required download retries and keeps the startup gate if the feed 
   ]);
 });
 
-test('initial check failure and installer errors present retry or exit', async () => {
-  const {check, calls} = setup({checks: [new Error('network'), newer], responses: [0, 1], installError: new Error('install')});
+test('startup continues on an unreachable update feed', async () => {
+  const {check, calls} = setup({checks: [new Error('network')]});
+  assert.equal(await check(), true);
+  assert.equal(calls.exits, 0);
+  assert.equal(calls.dialogs.length, 0);
+});
+
+test('confirmed updates retain the installer failure prompt', async () => {
+  const {check, calls} = setup({checks: [newer], responses: [1], installError: new Error('install')});
   assert.equal(await check(), false);
   assert.equal(calls.exits, 1);
-  assert.equal(calls.closed, 1);
-  assert.deepEqual(calls.dialogs.map(dialog => dialog.message), ['无法检查客户端更新', '客户端更新失败']);
+  assert.deepEqual(calls.dialogs.map(dialog => dialog.message), ['客户端更新失败']);
 });
 
 test('manual check can close a network error while OA remains open', async () => {
