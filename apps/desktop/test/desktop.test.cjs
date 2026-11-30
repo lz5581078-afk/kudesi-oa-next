@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {JSDOM}=require('jsdom');
-const {allowedJst,oaOrigin,allowedOaNavigation,feishuClientLink,isAfterSalesLaunch,isAfterSalesSourceLaunch,trustedSender,boundsOf,pngBytes}=require('../src/security.cjs');
+const {allowedJst,oaOrigin,allowedOaNavigation,feishuClientLink,verifiedFeishuClientLink,isAfterSalesLaunch,isAfterSalesSourceLaunch,trustedSender,boundsOf,pngBytes}=require('../src/security.cjs');
 const {extractVisible,mergeFrames}=require('../src/extractor.cjs');
 test('only exact HTTPS platform hosts, never lookalikes, credentials or local URLs',()=>{
  assert.equal(allowedJst('https://erp321.com/epaas'),true);assert.equal(allowedJst('https://innerorder.scm121.com/afterSales'),true);
@@ -35,6 +35,23 @@ test('desktop login builds a Feishu AppLink only for this OA callback', () => {
   url.searchParams.set('redirect_uri', origin+'/login');
   url.hostname = 'accounts.feishu.cn.untrusted.example';
   assert.throws(() => feishuClientLink(url.href, origin));
+});
+test('Feishu login on a workbench route requires the matching server-issued desktop state cookie', async () => {
+ const origin='https://lc.kudesi.com', state='desktop.'+'a'.repeat(43);
+ const mainFrame={url:origin+'/workbench/home'}, webContents={mainFrame};
+ assert.equal(trustedSender({sender:webContents,senderFrame:mainFrame},{webContents},origin),true);
+ const url=new URL('https://accounts.feishu.cn/open-apis/authen/v1/authorize');
+ url.search=new URLSearchParams({client_id:'cli_test',response_type:'code',redirect_uri:origin+'/login',state}).toString();
+ const digest=require('node:crypto').createHash('sha256').update(state).digest('hex');
+ const cookie={secure:true,httpOnly:true,hostOnly:true,path:'/'};
+ const jar={get:async filter=>{
+   assert.deepEqual(filter,{url:origin+'/',name:'__Host-feishu-'+digest.slice(0,20)});
+   return [cookie];
+ }};
+ assert.equal(await verifiedFeishuClientLink(url.href,origin,jar),feishuClientLink(url.href,origin));
+ for(const matches of [[],[{...cookie,httpOnly:false}],[{...cookie,hostOnly:false}]]){
+   await assert.rejects(verifiedFeishuClientLink(url.href,origin,{get:async()=>matches}),/失效/);
+ }
 });
 test('IPC only from trusted OA main frame, never platform or subframes',()=>{
  const main={url:'https://lc.kudesi.com/after-sales/workspace'},webContents={mainFrame:main},win={webContents};

@@ -12,7 +12,7 @@ const fs = require('node:fs/promises');
 const { createRememberedLogin } = require('./remembered-login.cjs');
 const {createUpdateCheck, createExitConfirmation}=require('./desktop-update.cjs');
 const {writePngClipboard,writeTextClipboard}=require('./native.cjs');
-const { allowedJst, oaOrigin, allowedOaNavigation, feishuClientLink, isAfterSalesLaunch, isAfterSalesSourceLaunch, trustedSender, boundsOf, pngBytes, replaceShortcut } = require('./security.cjs');
+const { allowedJst, oaOrigin, allowedOaNavigation, verifiedFeishuClientLink, isAfterSalesLaunch, isAfterSalesSourceLaunch, trustedSender, boundsOf, pngBytes, replaceShortcut } = require('./security.cjs');
 const { extractVisible, mergeFrames, openVisibleOrder } = require('./extractor.cjs');
 const {readJushuitanDocument}=require('./jushuitan-document.cjs');
 const {readJushuitanOrderDiscount}=require('./jushuitan-order-discount.cjs');
@@ -800,9 +800,8 @@ ipcMain.handle('oa:desktop',async(event,command,value)=>{
   }
   if(command==='openAfterSales'&&trustedSender(event,win,origin))return openAfterSales();
   if(command==='openFeishuLogin'&&process.platform==='win32'&&trustedSender(event,win,origin)){
-    const route=new URL(event.senderFrame.url).pathname;
-    if(!['/','/login'].includes(route))throw new Error('请从 OA 登录页发起飞书授权');
-    const link=feishuClientLink(value,origin);
+    const link=await verifiedFeishuClientLink(value,origin,event.sender.session.cookies);
+    if(!trustedSender(event,win,origin))throw new Error('登录窗口已变更，请重试');
     try{await app.getApplicationInfoForProtocol(link);}catch{throw new Error('未找到飞书客户端，请先打开飞书并登录');}
     await shell.openExternal(link);
     return true;

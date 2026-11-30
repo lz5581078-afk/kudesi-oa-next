@@ -45,6 +45,18 @@ function feishuClientLink(value, oaOrigin) {
   link.search = new URLSearchParams({ mode: 'window', url: authorize.href }).toString();
   return link.href;
 }
+async function verifiedFeishuClientLink(value, origin, cookies) {
+  const link = feishuClientLink(value, origin);
+  const state = new URL(value).searchParams.get('state');
+  // Match the host-only, HttpOnly cookie issued by desktop/start for this state.
+  const digest = require('node:crypto').createHash('sha256').update(state).digest('hex');
+  const name = '__Host-feishu-' + digest.slice(0, 20);
+  const matches = await cookies.get({url: origin + '/', name});
+  if (!matches.some(cookie => cookie.httpOnly && cookie.secure && cookie.hostOnly && cookie.path === '/')) {
+    throw new Error('飞书登录请求已失效，请重新点击飞书登录');
+  }
+  return link;
+}
 function trustedSender(event, win, origin) {
   return !!win && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && new URL(event.senderFrame.url).origin === origin;
 }
@@ -66,4 +78,4 @@ function replaceShortcut(shortcuts, previous, value, callback) {
   if(typeof previous==='string'&&value!==previous)shortcuts.unregister(previous);
   return true;
 }
-module.exports = { allowedJst, oaOrigin, allowedOaNavigation, feishuClientLink, isAfterSalesLaunch, isAfterSalesSourceLaunch, trustedSender, boundsOf, pngBytes, replaceShortcut };
+module.exports = { allowedJst, oaOrigin, allowedOaNavigation, feishuClientLink, verifiedFeishuClientLink, isAfterSalesLaunch, isAfterSalesSourceLaunch, trustedSender, boundsOf, pngBytes, replaceShortcut };
