@@ -730,15 +730,15 @@ async function openAndReadDocument(frame,identity,kind,discount=false){
   }
 }
 let startingCapture=false;
-async function capture(autoAttach=false) {
+async function capture(autoAttach=false, selection=null) {
   if(startingCapture)throw new Error('正在启动截图，请稍候');
   if(shot&&!shot.isDestroyed()){
     shot.focus();
     if(autoAttach)throw new Error('请先完成当前截图');
     return;
   }
-  const target=captureContext&&workspace?{...captureContext,windowId:workspace.id,autoAttach}:null;
-  if(autoAttach&&!target)throw new Error('请先打开要保存截图的售后');
+  const target=!selection&&captureContext&&workspace?{...captureContext,windowId:workspace.id,autoAttach}:null;
+  if(autoAttach&&!target&&!selection)throw new Error('请先打开要保存截图的售后');
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const size={width:Math.round(display.size.width*display.scaleFactor),height:Math.round(display.size.height*display.scaleFactor)};
   startingCapture=true;
@@ -746,14 +746,28 @@ async function capture(autoAttach=false) {
     .finally(()=>{startingCapture=false;});
   const source=sources.find(s=>s.display_id===String(display.id)) || (sources.length===1?sources[0]:null);
   if(!source || source.thumbnail.isEmpty()) throw new Error('无法读取屏幕，请在系统隐私设置允许屏幕录制后重试。');
+  if(selection && !selection.valid()) return selection.finish(null);
   const image=source.thumbnail.toDataURL();
   shot=new BrowserWindow({...display.bounds,frame:false,alwaysOnTop:true,skipTaskbar:true,resizable:false,fullscreen:process.platform==='darwin',webPreferences:{preload:path.join(__dirname,'shot-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   shot.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   shot.webContents.on('will-navigate',e=>e.preventDefault());
-  shot.once('closed',()=>{shot=null;});
-  shot.webContents.once('did-finish-load',()=>shot?.webContents.send('shot:image',{image,canAttach:!!target,autoAttach:target?.autoAttach===true}));
+  const editor=shot;
+  if(selection){
+    const dismiss=()=>{if(!editor.isDestroyed())editor.close();};
+    selection.owner.once('closed',dismiss);
+    selection.owner.webContents.on('did-start-navigation',dismiss);
+    editor.once('closed',()=>{
+      selection.owner.removeListener('closed',dismiss);
+      if(!selection.owner.isDestroyed())selection.owner.webContents.removeListener('did-start-navigation',dismiss);
+      selection.finish(null);
+    });
+    editor.selection=selection;
+  }
+  editor.once('closed',()=>{if(shot===editor)shot=null;});
+  shot.webContents.once('did-finish-load',()=>editor.webContents.send('shot:image',{image,canAttach:!!target||!!selection,autoAttach,selection:!!selection}));
   shot.captureTarget=target;
-  await shot.loadFile(path.join(__dirname,'shot.html'));
+  try {await editor.loadFile(path.join(__dirname,'shot.html'));}
+  catch(error){if(!editor.isDestroyed())editor.close();throw error;}
 }
 const rememberedLogin = createRememberedLogin(safeStorage, () => app.getPath('userData'));
 ipcMain.handle('oa:remember-login', (event, command, value) => {
@@ -764,6 +778,15 @@ ipcMain.handle('oa:remember-login', (event, command, value) => {
 });
 
 ipcMain.handle('oa:desktop',async(event,command,value)=>{
+  if(command==='captureImage'){
+    const owner=[win,workspace].find(candidate=>candidate&&!candidate.isDestroyed()&&trustedSender(event,candidate,origin));
+    if(!owner)throw new Error('无权限调用截图');
+    const frame=event.senderFrame, url=frame.url;
+    const valid=()=>!owner.isDestroyed()&&owner.webContents.mainFrame===frame&&frame.url===url;
+    return new Promise((resolve,reject)=>{
+      void capture(true,{owner,valid,finish:resolve}).catch(reject);
+    });
+  }
   if(command==='checkForUpdates'){
     if(!checkForUpdates||!trustedSender(event,win,origin))throw new Error('无权限检查客户端更新');
     await checkForUpdates(win);
@@ -1070,6 +1093,12 @@ ipcMain.handle('shot:finish',async(event,{action,image})=>{
   if(action==='cancel'){shot.close();return true;}
   const bytes=pngBytes(image), bitmap=nativeImage.createFromBuffer(bytes);
   if(bitmap.isEmpty())throw new Error('截图无效');
+  if(action==='attach'&&shot.selection){
+    const selection=shot.selection;
+    selection.finish(selection.valid()?image:null);
+    shot.close();
+    return true;
+  }
   if(action==='copy')await writePngClipboard(bytes);
   else if(action==='save'){
     const result=await dialog.showSaveDialog(shot,{defaultPath:path.join(app.getPath('downloads'),`OA截图-${Date.now()}.png`),filters:[{name:'PNG',extensions:['png']}]});
