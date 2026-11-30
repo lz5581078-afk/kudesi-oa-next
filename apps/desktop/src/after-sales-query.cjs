@@ -139,6 +139,17 @@ function latestPage(records,start,end,hasNext){
    if(!records.length||dates.at(-1)<from)hasNext=false;
  return {records:captured,hasNext};
 }
+async function readForegroundPanel(input,localReader,getVisibleReader,stillCurrent){
+ if(input?.kind!=='tracking'&&input?.kind!=='shipping')return localReader.panel(input);
+ const source=getVisibleReader();
+ if(source){
+  let ready;
+  try{ready=await source.hasCurrent();}catch(error){if(source===getVisibleReader())throw error;}
+  if(!stillCurrent())throw new Error('查询已切换，以最新点击为准');
+  if(ready&&source===getVisibleReader())return source.panel(input);
+ }
+ return localReader.panel(input);
+}
 function createReader(contents,ensure,watch,observeRecordings){
  let queue=Promise.resolve();
  let revision=0,executingRevision=0;
@@ -147,6 +158,7 @@ function createReader(contents,ensure,watch,observeRecordings){
  let latestCursor;
  let panelRow;
  let refundDismissal;
+ let nextCurrentClick=0;
  async function listFrame(kind){
   for(const f of contents.mainFrame.framesInSubtree){
    try{
@@ -167,8 +179,15 @@ function createReader(contents,ensure,watch,observeRecordings){
   if(!canContinue())return false;
   if(current)return true;
   if(!allowedJst(contents.mainFrame.url))return false;
+  await navigateCurrent();
+  return canContinue()&&!!await listFrame('current')&&canContinue();
+ }
+ async function navigateCurrent(){
+  if(Date.now()<nextCurrentClick)return;
+  // Give the ERP time to mount its list before trying the shortcut again.
+  nextCurrentClick=Date.now()+3000;
   const result=await runDom(contents.mainFrame,'navigate',{kind:'current'});
-  return result.opened;
+  if(!result.opened)nextCurrentClick=0;
  }
  function assertCompany(current,sourceCompany){
   if(current?.state==='unavailable')throw new Error('暂时无法连接聚水潭，请检查网络并打开原页面');
@@ -184,10 +203,13 @@ function createReader(contents,ensure,watch,observeRecordings){
   const currentList=await listFrame(query.kind);
   check();
   if(currentList)return currentList;
-  const navigate=()=>runDom(contents.mainFrame,'navigate',query);
-  let navigation=await navigate();
+  let attempts=0,opened=false;
+  const navigate=async()=>{
+   if(query.kind==='current')return navigateCurrent();
+   if(!opened&&attempts++<21)opened=(await runDom(contents.mainFrame,'navigate',query)).opened;
+  };
+  await navigate();
   const until=Date.now()+20000;
-  let attempts=0;
   while(Date.now()<until){
    check();
    await pause(350);
@@ -195,7 +217,7 @@ function createReader(contents,ensure,watch,observeRecordings){
    const frame=await listFrame(query.kind);
    check();
    if(frame)return frame;
-   if(!navigation.opened&&attempts++<20)navigation=await navigate();
+   await navigate();
   }
   const listName={current:'售后（极速版）',history:'历史售后列表',classic:'售后退货退款'}[query.kind];
   throw new Error(`聚水潭「${listName}」未就绪，请打开该列表后重试`);
@@ -475,4 +497,4 @@ function createReader(contents,ensure,watch,observeRecordings){
   query:(q,latest=false,shouldContinue)=>enqueue(()=>queryPage(q,latest,shouldContinue)),
   panel:input=>enqueue(()=>panel(input)),order,sale,classicRecording};
 }
-module.exports={validateQuery,domQuery,createReader,latestPage,activeFrame,legacySnapshot,isTrackingWaybill};
+module.exports={validateQuery,domQuery,createReader,latestPage,activeFrame,legacySnapshot,isTrackingWaybill,readForegroundPanel};

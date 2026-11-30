@@ -10,6 +10,41 @@ test('latest collection rejects historical tasks, arbitrary inputs and unbounded
  assert.equal(validateQuery({...base,kind:'history',value:'85110001'}).kind,'history');
 });
 function dom(html,url){const d=new JSDOM(html,{runScripts:'outside-only',url});Object.defineProperty(d.window.HTMLElement.prototype,'innerText',{get(){return this.textContent;}});d.window.HTMLElement.prototype.getClientRects=()=>[{}];return d;}
+test('logistics uses the visible ready reader and preserves identity, cancellation and fallback',async()=>{
+ const {readForegroundPanel}=require('../src/after-sales-query.cjs');
+ const input={kind:'tracking',afterSaleId:'85110001',sourceCompany:'演示公司',waybill:'770000001234',forceLookup:true};
+ const local={panel:()=> 'local'};
+ const source={hasCurrent:async()=>true,panel:value=>{assert.equal(value,input);return 'visible';}};
+ assert.equal(await readForegroundPanel(input,local,()=>source,()=>true),'visible');
+ assert.equal(await readForegroundPanel({...input,kind:'logs'},local,()=>source,()=>true),'local');
+ await assert.rejects(readForegroundPanel(input,local,()=>source,()=>false),/查询已切换/);
+ source.panel=()=>{throw new Error('公司与已确认来源不一致');};
+ await assert.rejects(readForegroundPanel(input,local,()=>source,()=>true),/公司/);
+ source.hasCurrent=async()=>false;
+ assert.equal(await readForegroundPanel(input,local,()=>source,()=>true),'local');
+ let visible=source;
+ source.hasCurrent=async()=>{visible=null;throw new Error('window closed');};
+ assert.equal(await readForegroundPanel(input,local,()=>visible,()=>true),'local');
+});
+test('an ineffective menu click is retried until the actual list appears',async()=>{
+ const {createReader}=require('../src/after-sales-query.cjs');
+ let clicks=0;
+ const d=dom('<button>搜索</button><div>共0条</div>');
+ const frame={url:'https://www.erp321.com/epaas',executeJavaScript:async script=>{
+  if(script.includes(')("navigate",')){
+   if(++clicks===2)d.window.document.body.insertAdjacentHTML('beforeend','<table><thead><tr><th>售后单号</th><th>内部订单号</th></tr></thead></table>');
+   return {opened:true};
+  }
+  return d.window.eval(script);
+ }};
+ frame.framesInSubtree=[frame];
+ try{
+  const reader=createReader({mainFrame:frame},async()=>({sourceCompany:base.sourceCompany}));
+  assert.equal(await reader.openCurrent(),false);
+  assert.deepEqual((await reader.query(base)).records,[]);
+  assert.equal(clicks,2);
+ }finally{d.window.close();}
+});
 test('a disposed ERP frame does not hide the current after-sales list',async()=>{
  const {createReader}=require('../src/after-sales-query.cjs');
  const gone={get url(){throw new Error('Render frame was disposed');}};

@@ -4,7 +4,7 @@ const { app, BrowserWindow, WebContentsView, session, ipcMain, globalShortcut, d
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {randomUUID}=require('node:crypto');
-const {createReader,activeFrame,legacySnapshot,isTrackingWaybill}=require('./after-sales-query.cjs');
+const {createReader,activeFrame,legacySnapshot,isTrackingWaybill,readForegroundPanel}=require('./after-sales-query.cjs');
 const {inspectJushuitanSession}=require('./jushuitan-session.cjs');
 const desktopRoutes=require('../build/navigation.json');
 const {createRequestWatch}=require('./request-watch.cjs');
@@ -410,7 +410,7 @@ function openSourceWindow(autoEnter=true){
     if(entering||target.oaOpeningSale)return;
     entering=true;
     try{
-      const canContinue=()=>!waybillRecoveryRunning&&!target.isDestroyed()&&!target.oaOpeningSale;
+      const canContinue=()=>!foregroundReads&&!waybillRecoveryRunning&&!target.isDestroyed()&&!target.oaOpeningSale;
       for(let attempt=0;attempt<20&&canContinue();attempt++){
         try{if(await reader.openCurrent(canContinue))break;}catch{/* login or ERP tabs are still loading */}
         await new Promise(resolve=>setTimeout(resolve,400));
@@ -910,7 +910,11 @@ ipcMain.handle('oa:desktop',async(event,command,value)=>{
     }
     case 'readSourcePanel': {
       if(!foreground)throw new Error('请在实时售后窗口读取明细');
-      return runForeground(()=>localReader.panel(value));
+      return runForeground(()=>{
+        const task=foregroundTask;
+        const visibleReader=()=>sourceWindow&&!sourceWindow.isDestroyed()&&sourceWindow.isVisible()?sourceWindowReader:null;
+        return readForegroundPanel(value,localReader,visibleReader,()=>task===foregroundTask);
+      });
     }
     case 'readOrderRemark':
     case 'saveOrderRemark':
