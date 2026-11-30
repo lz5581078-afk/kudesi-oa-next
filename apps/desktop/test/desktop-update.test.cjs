@@ -5,7 +5,7 @@ const {EventEmitter} = require('node:events');
 const {test} = require('node:test');
 const {createUpdateCheck, createExitConfirmation} = require('../src/desktop-update.cjs');
 
-function setup({checks, downloads = [], responses = [], installError} = {}) {
+function setup({checks, downloads = [], responses = [], installError, startupTimeoutMs} = {}) {
   const updater = new EventEmitter();
   const calls = {checks: 0, downloads: 0, installs: [], dialogs: [], progress: [], closed: 0, exits: 0};
   updater.checkForUpdates = async () => {
@@ -33,6 +33,7 @@ function setup({checks, downloads = [], responses = [], installError} = {}) {
     },
     onExit: () => calls.exits++,
     reportError() {},
+    startupTimeoutMs,
   });
   return {updater, calls, check};
 }
@@ -73,12 +74,34 @@ test('a failed required download retries and keeps the startup gate if the feed 
   ]);
 });
 
-test('initial check failure and installer errors present retry or exit', async () => {
-  const {check, calls} = setup({checks: [new Error('network'), newer], responses: [0, 1], installError: new Error('install')});
+test('startup opens OA after a failed check and permits a later manual retry', async () => {
+  const {check, calls} = setup({checks: [new Error('network'), latest]});
+  assert.equal(await check(), true);
+  assert.equal(calls.closed, 1);
+  assert.equal(calls.exits, 0);
+  assert.equal(calls.dialogs.length, 0);
+  assert.equal(await check({}), true);
+  assert.equal(calls.checks, 2);
+});
+
+test('a stalled startup check opens OA and a late result does not install', async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const {check, calls} = setup({checks: [pending], startupTimeoutMs: 10});
+  assert.equal(await check(), true);
+  finish(newer);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.closed, 1);
+  assert.equal(calls.downloads, 0);
+  assert.equal(calls.dialogs.length, 0);
+});
+
+test('installer errors still present retry or exit', async () => {
+  const {check, calls} = setup({checks: [newer], responses: [1], installError: new Error('install')});
   assert.equal(await check(), false);
   assert.equal(calls.exits, 1);
   assert.equal(calls.closed, 1);
-  assert.deepEqual(calls.dialogs.map(dialog => dialog.message), ['无法检查客户端更新', '客户端更新失败']);
+  assert.deepEqual(calls.dialogs.map(dialog => dialog.message), ['客户端更新失败']);
 });
 
 test('manual check can close a network error while OA remains open', async () => {

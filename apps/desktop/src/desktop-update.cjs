@@ -1,6 +1,6 @@
 'use strict';
 
-function createUpdateCheck({updater, openProgress, showMessage, onExit, reportError = console.error}) {
+function createUpdateCheck({updater, openProgress, showMessage, onExit, reportError = console.error, startupTimeoutMs = 8000}) {
   let running;
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
@@ -25,8 +25,16 @@ function createUpdateCheck({updater, openProgress, showMessage, onExit, reportEr
       for (;;) {
         progress.update('正在检查客户端版本');
         let phase = 'check';
+        let startupTimer;
         try {
-          const result = await updater.checkForUpdates();
+          const request = updater.checkForUpdates();
+          const result = parent || requiredVersion ? await request : await Promise.race([
+            request,
+            new Promise((_, reject) => {
+              startupTimer = setTimeout(() => reject(new Error('检查更新超时')), startupTimeoutMs);
+            }),
+          ]);
+          clearTimeout(startupTimer);
           if (!result) throw new Error('自动更新不可用');
           if (!result.isUpdateAvailable) {
             if (requiredVersion) throw new Error('发布源暂时无法提供已检测到的版本');
@@ -50,6 +58,8 @@ function createUpdateCheck({updater, openProgress, showMessage, onExit, reportEr
           return false;
         } catch (error) {
           reportError('OA 客户端更新步骤失败', phase, error.code || error.message);
+          clearTimeout(startupTimer);
+          if (!parent && !requiredVersion && phase === 'check') return true;
           const canClose = Boolean(parent && !requiredVersion);
           const {response} = await showMessage(progress.window, {
             type: 'error',
