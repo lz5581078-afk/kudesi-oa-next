@@ -16,9 +16,10 @@ function drawItem(c,item){
 }
 function paint(preview){ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(picture,0,0);for(const item of items)drawItem(ctx,item);if(preview)drawItem(ctx,preview);
  const r=selection;ctx.fillStyle='#0008';if(r){ctx.fillRect(0,0,canvas.width,r.y);ctx.fillRect(0,r.y,r.x,r.h);ctx.fillRect(r.x+r.w,r.y,canvas.width-r.x-r.w,r.h);ctx.fillRect(0,r.y+r.h,canvas.width,canvas.height-r.y-r.h);ctx.strokeStyle='#30d2c0';ctx.lineWidth=2;ctx.strokeRect(r.x,r.y,r.w,r.h);}else ctx.fillRect(0,0,canvas.width,canvas.height);}
-window.captureEditor.onImage(({image,canAttach,autoAttach:automatic})=>{
+window.captureEditor.onImage(({image,canAttach,autoAttach:automatic,selection:generic})=>{
  autoAttach=automatic===true;
- if(autoAttach)document.getElementById('hint').textContent='拖动选取区域 · 松开后自动保存到售后 · Esc 取消';
+ if(generic)document.getElementById('hint').textContent='拖动选取区域 · 松开后返回当前页面 · Esc 取消';
+ else if(autoAttach)document.getElementById('hint').textContent='拖动选取区域 · 松开后自动保存到售后 · Esc 取消';
  picture.onload=()=>{canvas.width=picture.width;canvas.height=picture.height;paint();};picture.src=image;document.getElementById('attach').hidden=!canAttach;});
 canvas.onpointerdown=e=>{if(e.button!==0)return;start=pos(e);canvas.setPointerCapture(e.pointerId);if(selection&&mode==='text'){const text=document.getElementById('text').value;if(text){history.push([...items]);items.push({mode,a:start,color:document.getElementById('color').value,text});paint();}start=null;}};
 canvas.onpointermove=e=>{if(!start)return;const b=pos(e);if(!selection){paint();ctx.strokeStyle='#30d2c0';const r=box(start,b);ctx.strokeRect(r.x,r.y,r.w,r.h);}else paint({a:start,b,mode,color:document.getElementById('color').value});};
