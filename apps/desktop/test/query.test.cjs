@@ -371,3 +371,27 @@ test('single lookup opens the express shortcut in the ERP home frame',async()=>{
   assert.equal(home.window.document.querySelector('input').value,'851159746');
  }finally{root.window.close();home.window.close();}
 });
+
+test('foreground lookup dismisses only the subscription reminder in the ERP home frame before opening express sales',async()=>{
+ const {createReader}=require('../src/after-sales-query.cjs');
+ const shell=dom('<main>ERP</main>','https://www.erp321.com/epaas');
+ const home=dom('<button id="entry">售后（极速版）</button><div role="dialog"><h2 class="ant-modal-title">订购到期或即将到期店铺/异常提醒</h2><button aria-label="Close">×</button><button>不再提醒</button></div><main></main>','https://src.erp321.com/erp-web-group/home/#/erp-home');
+ const order=[];
+ const dialog=home.window.document.querySelector('[role="dialog"]');
+ dialog.querySelector('[aria-label]').onclick=()=>{order.push('close');dialog.remove();};
+ dialog.querySelector('button:last-child').onclick=()=>order.push('permanent');
+ home.window.document.getElementById('entry').onclick=()=>{
+  order.push('open');
+  child.url='https://innerorder.scm121.com/afterSales';
+  home.window.document.querySelector('main').innerHTML='<input placeholder="售后单号"><button>搜索</button><table><thead><tr><th>售后单号</th><th>内部订单号</th></tr></thead><tbody><tr><td>99990001</td><td>77770001</td></tr></tbody></table><p>共1条</p>';
+ };
+ const root={url:shell.window.location.href,executeJavaScript:async js=>shell.window.eval(js)};
+ const child={url:home.window.location.href,parent:root,executeJavaScript:async js=>home.window.eval(js)};
+ root.framesInSubtree=[root,child];
+ try{
+  const reader=createReader({mainFrame:root},async()=>({state:'authenticated',sourceCompany:base.sourceCompany}));
+  const result=await reader.query({...base,value:'99990001'});
+  assert.deepEqual(order,['close','open']);
+  assert.equal(result.records[0].internalOrderId,'77770001');
+ }finally{shell.window.close();home.window.close();}
+});

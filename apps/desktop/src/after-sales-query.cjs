@@ -1,5 +1,6 @@
 'use strict';
 const {allowedJst}=require('./security.cjs');
+const {isRecoveryHomeFrame}=require('./jushuitan-waybill-recovery.cjs');
 const {extractVisible,mergeFrames}=require('./extractor.cjs');
 const {readJushuitanRecordingStatus}=require('./jushuitan-recording-status.cjs');
 const {expressRecordingResponse}=require('./jushuitan-recording-response.cjs');
@@ -33,6 +34,19 @@ function domQuery(command,query){
  const exact=(e,s)=>text(e).replace(/\s/g,'')===s.replace(/\s/g,'');
  const input=(field)=>[...document.querySelectorAll('input:not([type="password"]):not([type="hidden"])')].filter(visible).find(e=>[e.placeholder,e.getAttribute('aria-label'),e.title,...[...(e.labels??[])].map(l=>text(l))].some(v=>v&&v.replace(/^请输入/,'').replace(/[:：]/g,'').trim()===field));
  const set=(e,value,enter=false)=>{if(!e)return false;const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;setter.call(e,value);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));if(enter)for(const type of ['keydown','keypress','keyup'])e.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));e.dispatchEvent(new FocusEvent('blur',{bubbles:true}));return true;};
+ if(command==='dismissSubscriptionReminder'){
+  const title='订购到期或即将到期店铺/异常提醒';
+  const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(visible);
+  if(dialogs.length!==1)return false;
+  const dialog=dialogs[0];
+  const heading=dialog.querySelector('.ant-modal-title,[class$="-modal-title"],[id^="rcDialogTitle"]');
+  if(!exact(heading,title))return false;
+  const close=[...dialog.querySelectorAll('button[aria-label="Close"],button[aria-label="关闭"],button[class$="-modal-close"]')]
+   .filter(button=>visible(button)&&!button.disabled);
+  if(close.length!==1)return false;
+  close[0].click();
+  return true;
+ }
  if(command==='navigate'){
   if(query.kind==='classic'){
    const entries=[...document.querySelectorAll('a,[class*="groupItemWrap"]')].filter(visible);
@@ -148,11 +162,19 @@ function createReader(contents,ensure,watch,observeRecordings){
  let panelRow;
  let refundDismissal;
  async function navigateList(query,canContinue=()=>true){
+  const exactCurrent=query.kind==='current'&&query.value&&!query.from&&!query.until;
+  for(const frame of contents.mainFrame.framesInSubtree){
+   if(!exactCurrent||!canContinue())break;
+   try{
+    if(!(frame===contents.mainFrame&&allowedJst(frame.url)||frame.parent&&isRecoveryHomeFrame(frame.url)))continue;
+    if(await activeFrame(frame)&&canContinue()&&await runDom(frame,'dismissSubscriptionReminder'))return {opened:false};
+   }catch{/* The home frame can be replaced during load. */}
+  }
   // ERP home shortcuts can live in a child frame, independently of the shell menu.
   for(const frame of contents.mainFrame.framesInSubtree){
    if(!canContinue())break;
    try{
-    if(!allowedJst(frame.url)||!await activeFrame(frame)||!canContinue())continue;
+    if(!(allowedJst(frame.url)||frame.parent&&isRecoveryHomeFrame(frame.url))||!await activeFrame(frame)||!canContinue())continue;
     const result=await runDom(frame,'navigate',query);
     if(result.opened)return result;
    }catch{/* A navigation may replace this frame. */}
