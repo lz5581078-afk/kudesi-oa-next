@@ -213,7 +213,7 @@ function guardJst(contents,background=false,visibleSource) {
   contents.setWindowOpenHandler(({url}) => {
     if(!allowedJst(url)&&!(url==='about:blank'&&!background))return {action:'deny'};
     return {action:'allow',overrideBrowserWindowOptions:{
-      parent:visibleSource??(background ? collector : workspace ?? localHost),show:visibleSource?visibleSource.isVisible():!background&&mounted,width:1100,height:820,icon,
+      parent:visibleSource??(background ? collector : workspace ?? localHost),show:visibleSource?!visibleSource.oaSilentQuery||visibleSource.isVisible():!background&&mounted,width:1100,height:820,icon,
       webPreferences:{session:jstSession,sandbox:true,nodeIntegration:false,contextIsolation:true},
     }};
   });
@@ -392,12 +392,13 @@ function handleLaunch(args=[]) {
   if(afterSales)openAfterSales();
   else openMain();
 }
-function openSourceWindow(autoEnter=true){
+function openSourceWindow(autoEnter=true,silentQuery=false){
   if(waybillRecoveryRunning)throw new Error('聚水潭正在执行写入任务，请稍后打开原页面');
   if(clearingSource)return false;
   foregroundRevision++;
   if(sourceWindow&&!sourceWindow.isDestroyed()){
     if(autoEnter){
+      sourceWindow.oaSilentQuery=false;
       showWindow(sourceWindow);
       void sourceWindow.oaEnterAfterSales();
     }
@@ -405,6 +406,7 @@ function openSourceWindow(autoEnter=true){
   }
   const target=new BrowserWindow({title:'聚水潭售后',width:1440,height:960,icon,show:autoEnter,
     webPreferences:{session:jstSession,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
+  target.oaSilentQuery=silentQuery;
   sourceWindow=target;
   const reader=createReader(target.webContents,(wait=true)=>prepare(target,false,wait),requestWatch.forContents(target.webContents.id),recordPlaybackIndicators);
   sourceWindowReader=reader;
@@ -420,16 +422,15 @@ function openSourceWindow(autoEnter=true){
       }
     }finally{entering=false;}
   };
+  target.oaEnterAfterSales=enter;
   guardJst(target.webContents,false,target);
   target.on('closed',()=>{
     sourceLoads.delete(target);
     if(sourceWindow===target){sourceWindow=null;sourceWindowReader=null;}
   });
-  if(autoEnter){
-    target.webContents.on('did-finish-load',()=>{void enter();});
-    target.webContents.on('did-navigate-in-page',()=>{void enter();});
-  }
-  void ensureView(target).catch(e=>{if(!target.isDestroyed())showError(e);});
+  target.webContents.on('did-finish-load',()=>{void enter();});
+  target.webContents.on('did-navigate-in-page',()=>{void enter();});
+  void ensureView(target).catch(e=>{if(!target.isDestroyed()&&!target.oaSilentQuery)showError(e);});
   return true;
 }
 async function withOriginalSource(action){
@@ -437,6 +438,7 @@ async function withOriginalSource(action){
   if(!openSourceWindow(false))throw new Error('聚水潭会话正在清除，请稍后再试');
   const target=sourceWindow;
   const reader=sourceWindowReader;
+  target.oaSilentQuery=false;
   target.oaOpeningSale=(target.oaOpeningSale??0)+1;
   try{
     const result=await action(reader);
@@ -1003,10 +1005,11 @@ ipcMain.handle('oa:desktop',async(event,command,value)=>{
     }
     case 'query': return runForeground(()=>{
       const exactCurrent=value?.kind==='current'&&typeof value.value==='string'&&/^\d{4,80}$/.test(value.value)&&!value.from&&!value.until;
-      if(exactCurrent)openSourceWindow(false);
+      if(exactCurrent)openSourceWindow(false,true);
       const useSourceWindow=value?.value && sourceWindow && !sourceWindow.isDestroyed();
       if(!useSourceWindow)return localReader.query(value,false);
       const target=sourceWindow;
+      if(!target.isVisible())target.oaSilentQuery=true;
       target.oaOpeningSale=(target.oaOpeningSale??0)+1;
       return sourceWindowReader.query(value,false).finally(()=>{target.oaOpeningSale--;});
     });
