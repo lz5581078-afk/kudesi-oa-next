@@ -353,3 +353,21 @@ test('成功的无分页视频批次覆盖旧图标，批次中缺席的单号�
   assert.deepEqual(observed.map(row=>row.recordingStatus),['available','unavailable']);
  }finally{d.window.close();}
 });
+
+test('single lookup opens the express shortcut in the ERP home frame',async()=>{
+ const {createReader}=require('../src/after-sales-query.cjs');
+ const root=dom('<div>演示公司 [客服]</div>','https://www.erp321.com/epaas');
+ const home=dom('<button>售后（极速版）</button><main></main>','https://www.erp321.com/home');
+ home.window.document.querySelector('button').onclick=()=>{
+  home.window.document.querySelector('main').innerHTML='<input placeholder="售后单号"><button>搜索</button><table><thead><tr><th>售后单号</th><th>内部订单号</th></tr></thead></table><div>共0条</div>';
+ };
+ const frame={url:root.window.location.href,executeJavaScript:async script=>root.window.eval(script)};
+ const child={url:home.window.location.href,parent:frame,executeJavaScript:async script=>home.window.eval(script)};
+ frame.framesInSubtree=[frame,child];
+ try{
+  const reader=createReader({mainFrame:frame},async()=>({state:'authenticated',sourceCompany:base.sourceCompany}));
+  const result=await reader.query({...base,value:'851159746'});
+  assert.deepEqual(result.records,[]);
+  assert.equal(home.window.document.querySelector('input').value,'851159746');
+ }finally{root.window.close();home.window.close();}
+});

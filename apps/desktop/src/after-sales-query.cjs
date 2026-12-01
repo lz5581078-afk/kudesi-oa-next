@@ -147,6 +147,18 @@ function createReader(contents,ensure,watch,observeRecordings){
  let latestCursor;
  let panelRow;
  let refundDismissal;
+ async function navigateList(query,canContinue=()=>true){
+  // ERP home shortcuts can live in a child frame, independently of the shell menu.
+  for(const frame of contents.mainFrame.framesInSubtree){
+   if(!canContinue())break;
+   try{
+    if(!allowedJst(frame.url)||!await activeFrame(frame)||!canContinue())continue;
+    const result=await runDom(frame,'navigate',query);
+    if(result.opened)return result;
+   }catch{/* A navigation may replace this frame. */}
+  }
+  return {opened:false};
+ }
  async function listFrame(kind){
   for(const f of contents.mainFrame.framesInSubtree){
    try{
@@ -167,7 +179,7 @@ function createReader(contents,ensure,watch,observeRecordings){
   if(!canContinue())return false;
   if(current)return true;
   if(!allowedJst(contents.mainFrame.url))return false;
-  const result=await runDom(contents.mainFrame,'navigate',{kind:'current'});
+  const result=await navigateList({kind:'current'},canContinue);
   return result.opened;
  }
  function assertCompany(current,sourceCompany){
@@ -184,7 +196,7 @@ function createReader(contents,ensure,watch,observeRecordings){
   const currentList=await listFrame(query.kind);
   check();
   if(currentList)return currentList;
-  const navigate=()=>runDom(contents.mainFrame,'navigate',query);
+  const navigate=()=>navigateList(query,()=>{check();return true;});
   let navigation=await navigate();
   const until=Date.now()+20000;
   let attempts=0;

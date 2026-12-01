@@ -998,7 +998,13 @@ ipcMain.handle('oa:desktop',async(event,command,value)=>{
       await saveCollectionPreferences(next);
       return true;
     }
-    case 'query': return runForeground(()=>localReader.query(value,false));
+    case 'query': return runForeground(()=>{
+      const useSourceWindow=value?.value && sourceWindow && !sourceWindow.isDestroyed() && sourceWindow.isVisible();
+      if(!useSourceWindow)return localReader.query(value,false);
+      const target=sourceWindow;
+      target.oaOpeningSale=(target.oaOpeningSale??0)+1;
+      return sourceWindowReader.query(value,false).finally(()=>{target.oaOpeningSale--;});
+    });
     case 'localAcceptanceProgress': {
       if(!foreground||!localAcceptance()||typeof value!=='string'||value.length>400)throw new Error('无权限记录本地验收');
       console.log('[售后验收] '+value.replace(/[\r\n]/g,' '));
