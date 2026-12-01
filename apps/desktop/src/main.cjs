@@ -999,6 +999,8 @@ ipcMain.handle('oa:desktop',async(event,command,value)=>{
       return true;
     }
     case 'query': return runForeground(()=>{
+      const exactCurrent=value?.kind==='current'&&typeof value.value==='string'&&/^\d{4,80}$/.test(value.value)&&!value.from&&!value.until;
+      if(exactCurrent&&openSourceWindow(false)&&!sourceWindow.isVisible())sourceWindow.showInactive();
       const useSourceWindow=value?.value && sourceWindow && !sourceWindow.isDestroyed() && sourceWindow.isVisible();
       if(!useSourceWindow)return localReader.query(value,false);
       const target=sourceWindow;
