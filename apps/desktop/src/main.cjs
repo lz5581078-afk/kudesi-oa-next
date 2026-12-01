@@ -41,6 +41,7 @@ let readyToOpen = false, pendingAfterSales = process.argv.some(isAfterSalesLaunc
 let sourceNavigationPending = false, sourceNavigation;
 let collectionPreferences={clientId:randomUUID(),enabled:false,paused:false};
 let collectionPreferenceWrites=Promise.resolve();
+const MAX_INTENSIVE_READERS=20;
 const intensiveReaders=new Map();
 let foregroundReads=0;
 let waybillRecoveryRunning=false;
@@ -194,7 +195,7 @@ function closeIntensiveReaders(){
  for(const [slot,worker] of intensiveReaders)closeIntensiveReader(slot,worker);
 }
 async function readIntensiveSale({slot,afterSaleId,sourceCompany}={}){
- if(!Number.isInteger(slot)||slot<0||slot>=8||typeof afterSaleId!=='string'||!/^\d{4,80}$/.test(afterSaleId)||
+ if(!Number.isInteger(slot)||slot<0||slot>=MAX_INTENSIVE_READERS||typeof afterSaleId!=='string'||!/^\d{4,80}$/.test(afterSaleId)||
     typeof sourceCompany!=='string'||sourceCompany!==collectionPreferences.sourceCompany)
   throw new Error('集中补采参数或聚水潭来源无效');
  const revision=foregroundRevision;
