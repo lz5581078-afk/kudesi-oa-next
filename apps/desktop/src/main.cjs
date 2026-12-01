@@ -213,7 +213,7 @@ function guardJst(contents,background=false,visibleSource) {
   contents.setWindowOpenHandler(({url}) => {
     if(!allowedJst(url)&&!(url==='about:blank'&&!background))return {action:'deny'};
     return {action:'allow',overrideBrowserWindowOptions:{
-      parent:visibleSource??(background ? collector : workspace ?? localHost),show:!!visibleSource||(!background&&mounted),width:1100,height:820,icon,
+      parent:visibleSource??(background ? collector : workspace ?? localHost),show:visibleSource?visibleSource.isVisible():!background&&mounted,width:1100,height:820,icon,
       webPreferences:{session:jstSession,sandbox:true,nodeIntegration:false,contextIsolation:true},
     }};
   });
@@ -397,7 +397,10 @@ function openSourceWindow(autoEnter=true){
   if(clearingSource)return false;
   foregroundRevision++;
   if(sourceWindow&&!sourceWindow.isDestroyed()){
-    if(autoEnter)showWindow(sourceWindow);
+    if(autoEnter){
+      showWindow(sourceWindow);
+      void sourceWindow.oaEnterAfterSales();
+    }
     return true;
   }
   const target=new BrowserWindow({title:'聚水潭售后',width:1440,height:960,icon,show:autoEnter,
@@ -407,7 +410,7 @@ function openSourceWindow(autoEnter=true){
   sourceWindowReader=reader;
   let entering=false;
   const enter=async()=>{
-    if(entering||target.oaOpeningSale)return;
+    if(entering||target.oaOpeningSale||!target.isVisible())return;
     entering=true;
     try{
       const canContinue=()=>!waybillRecoveryRunning&&!target.isDestroyed()&&!target.oaOpeningSale;
@@ -1000,8 +1003,8 @@ ipcMain.handle('oa:desktop',async(event,command,value)=>{
     }
     case 'query': return runForeground(()=>{
       const exactCurrent=value?.kind==='current'&&typeof value.value==='string'&&/^\d{4,80}$/.test(value.value)&&!value.from&&!value.until;
-      if(exactCurrent&&openSourceWindow(false)&&!sourceWindow.isVisible())sourceWindow.showInactive();
-      const useSourceWindow=value?.value && sourceWindow && !sourceWindow.isDestroyed() && sourceWindow.isVisible();
+      if(exactCurrent)openSourceWindow(false);
+      const useSourceWindow=value?.value && sourceWindow && !sourceWindow.isDestroyed();
       if(!useSourceWindow)return localReader.query(value,false);
       const target=sourceWindow;
       target.oaOpeningSale=(target.oaOpeningSale??0)+1;
