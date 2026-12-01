@@ -41,6 +41,7 @@ let readyToOpen = false, pendingAfterSales = process.argv.some(isAfterSalesLaunc
 let sourceNavigationPending = false, sourceNavigation;
 let collectionPreferences={clientId:randomUUID(),enabled:false,paused:false};
 let collectionPreferenceWrites=Promise.resolve();
+const intensiveReaders=new Map();
 let foregroundReads=0;
 let waybillRecoveryRunning=false;
 let activeRemarkRead;
@@ -182,6 +183,49 @@ function boundedCollectionRead(operation,ms,message){
  return withCollectionDeadline(operation,ms,()=>{
   try{resetCollectionView(target);}catch(error){console.warn('[售后后台采集] 后台窗口重建失败',error.message);}
  },message);
+}
+function closeIntensiveReader(slot,worker){
+ if(intensiveReaders.get(slot)!==worker)return;
+ intensiveReaders.delete(slot);
+ worker.reader.cancelPending();
+ if(!worker.target.isDestroyed())worker.target.destroy();
+}
+function closeIntensiveReaders(){
+ for(const [slot,worker] of intensiveReaders)closeIntensiveReader(slot,worker);
+}
+async function readIntensiveSale({slot,afterSaleId,sourceCompany}={}){
+ if(!Number.isInteger(slot)||slot<0||slot>=8||typeof afterSaleId!=='string'||!/^\d{4,80}$/.test(afterSaleId)||
+    typeof sourceCompany!=='string'||sourceCompany!==collectionPreferences.sourceCompany)
+  throw new Error('集中补采参数或聚水潭来源无效');
+ const revision=foregroundRevision;
+ const check=()=>{
+  if(sourceBusy()||revision!==foregroundRevision||collectionPreferences.paused||!collectionPreferences.intensive)
+   throw new Error('集中补采已暂停或让出本机前台');
+ };
+ check();
+ let worker=intensiveReaders.get(slot);
+ if(!worker){
+  const target=new BrowserWindow({show:false,width:1440,height:960,webPreferences:{
+   session:jstSession,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,
+  }});
+  guardJst(target.webContents,true);
+  target.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  worker={target,reader:createReader(target.webContents,(wait=true)=>prepare(target,false,wait),requestWatch.forContents(target.webContents.id))};
+  intensiveReaders.set(slot,worker);
+ }
+ if(worker.busy)throw new Error('此集中补采查询页正在使用');
+ worker.busy=true;
+ try{
+  return await withCollectionDeadline(async()=>{
+   const query={kind:'current',field:'afterSaleId',value:afterSaleId,sourceCompany,page:1,sourceColumns:true};
+   const current=await worker.reader.query(query,false,check);
+   if(current.records.length!==0||current.hasNext!==false)return current;
+   return worker.reader.query({...query,kind:'history'},false,check);
+  },30_000,()=>closeIntensiveReader(slot,worker),'老售后集中补采查询超时');
+ }catch(error){
+  closeIntensiveReader(slot,worker);
+  throw error;
+ }finally{worker.busy=false;}
 }
 const icon = path.join(__dirname, '../build/icon.png');
 function reloadPage(contents, ignoreCache = false) {
@@ -609,6 +653,7 @@ async function createWindow() {
     if(/^[\da-f-]{36}$/i.test(saved.clientId)){
       const sourceCompany=typeof saved.sourceCompany==='string'?saved.sourceCompany:'';
       collectionPreferences={clientId:saved.clientId,enabled:!!saved.enabled,sourceCompany,
+        intensive:saved.intensive===true&&saved.enabled===true,
         paused:typeof saved.paused==='boolean'?saved.paused:!saved.enabled&&!!sourceCompany,
         companyId:Number.isSafeInteger(saved.companyId)?saved.companyId:undefined};
     }
@@ -815,7 +860,7 @@ ipcMain.handle('oa:desktop',async(event,command,value)=>{
   const mainWorkspace=trustedSender(event,win,origin)&&new URL(event.senderFrame.url).pathname===desktopRoutes.workspace;
   const background=trustedSender(event,collector,origin)&&new URL(event.senderFrame.url).pathname===desktopRoutes.collector;
   if(!foreground&&!background&&!(mainWorkspace&&['jushuitanStatus','openSourceWindow','query','copyText'].includes(command)))throw new Error('无权限调用桌面功能');
-  if(background&&!['preferences','prepareLatest','joinCollection','latest','jushuitanStatus'].includes(command))throw new Error('后台采集不可操作原单或桌面');
+  if(background&&!['preferences','prepareLatest','joinCollection','latest','jushuitanStatus','intensiveSale'].includes(command))throw new Error('后台采集不可操作原单或桌面');
   if(command==='latest'&&!background)throw new Error('最新协同轮次只能由后台采集器执行');
   switch(command) {
     case 'cancelRead': {
@@ -983,10 +1028,23 @@ ipcMain.handle('oa:desktop',async(event,command,value)=>{
       }
     }
     case 'openSourceWindow': return openSourceWindow();
+    case 'intensiveMode': {
+      if(!foreground||typeof value!=='boolean')throw new Error('集中补采设置无效');
+      if(value&&(!collectionPreferences.enabled||collectionPreferences.paused||!collectionPreferences.companyId||!collectionPreferences.sourceCompany))
+       throw new Error('请先连接聚水潭并等待本机参与售后采集');
+      foregroundRevision++;
+      if(!value)closeIntensiveReaders();
+      await saveCollectionPreferences({...collectionPreferences,intensive:value});
+      return true;
+    }
+    case 'intensiveSale':
+      if(!background)throw new Error('集中补采只能由后台执行');
+      return readIntensiveSale(value);
     case 'preferences': return {shortcut:accelerator,registered:globalShortcut.isRegistered(accelerator),collection:collectionPreferences};
     case 'collection': {
       if(!value||typeof value.enabled!=='boolean'||typeof value.sourceCompany!=='string'||value.sourceCompany.length>100)throw new Error('采集设置无效');
-      const next={...collectionPreferences,enabled:value.enabled,paused:!value.enabled,sourceCompany:value.sourceCompany.trim()};
+      const next={...collectionPreferences,enabled:value.enabled,paused:!value.enabled,intensive:value.enabled&&collectionPreferences.intensive===true,sourceCompany:value.sourceCompany.trim()};
+      if(!next.intensive)closeIntensiveReaders();
       await saveCollectionPreferences(next);
       return true;
     }
@@ -1087,7 +1145,8 @@ ipcMain.handle('oa:desktop',async(event,command,value)=>{
         hideSource();
         sourceWindow?.close();
         for(const popup of popups)popup.close();
-        await saveCollectionPreferences({...collectionPreferences,enabled:false});
+        closeIntensiveReaders();
+        await saveCollectionPreferences({...collectionPreferences,enabled:false,intensive:false});
         await Promise.all([view,latestView].map(async target=>{
           sourceLoads.delete(target);
           await target.webContents.loadURL('about:blank');
@@ -1158,5 +1217,6 @@ app.on('before-quit',()=>{
 app.on('will-quit',()=>{
   tray?.destroy();
   globalShortcut.unregisterAll();
+  closeIntensiveReaders();
   for(const source of [view,latestView])if(source&&!source.webContents.isDestroyed())source.webContents.close();
 });

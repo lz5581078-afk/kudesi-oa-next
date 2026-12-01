@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('oaDesktop', Object.freeze({
   jushuitanStatus: () => invoke('jushuitanStatus'),
   ...(surface === 'after-sales' ? {
     cancelRead: () => invoke('cancelRead'),
+    intensiveMode: enabled => invoke('intensiveMode', enabled),
     recoverWaybills: input => invoke('recoverWaybills', input),
     readOrderRemark: input => invoke('readOrderRemark', input),
     saveOrderRemark: input => invoke('saveOrderRemark', input),
@@ -40,7 +41,7 @@ contextBridge.exposeInMainWorld('oaDesktop', Object.freeze({
   preferences: () => invoke('preferences'), zoom: value => invoke('zoom', value),
   mount: bounds => invoke('mount', bounds), hide: () => invoke('hide'), context: value => invoke('context',value),
   prepare:()=>invoke('prepare'),prepareLatest:()=>invoke('prepareLatest'),
-  ...(surface === 'collector' ? {joinCollection: value => invoke('joinCollection', value)} : {}),
+  ...(surface === 'collector' ? {joinCollection: value => invoke('joinCollection', value), intensiveSale: value => invoke('intensiveSale', value)} : {}),
   query:value=>invoke('query',value),latest:value=>invoke('latest',value),collection:value=>invoke('collection',value),
   refresh: () => invoke('refresh'), read: () => invoke('read'),
   openOrder: id => invoke('openOrder', id),
